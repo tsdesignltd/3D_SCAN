@@ -37,7 +37,6 @@ struct ScanResult {
 }
 struct ScanSettings {
     let source: URL
-    let base: URL
     let quality: Quality
     let masking: Bool
     let sensitivity: Bool
@@ -57,7 +56,7 @@ enum InputKind {
 @MainActor
 final class ScanModel: ObservableObject {
     @Published var source: URL?
-    @Published var destination: URL?
+    @Published private(set) var lastSavedFolder: URL?
     @Published var quality: Quality = .medium
     @Published var masking = true
     @Published var sensitivity = false
@@ -74,22 +73,43 @@ final class ScanModel: ObservableObject {
     @Published var thumbnail: NSImage?
     @Published var targetMM = ""
     @Published var exportAxis = "Z"
+    @Published var wantUSDZ = true
     @Published var wantOBJ = true
     @Published var wantSTL = true
     private var session: PhotogrammetrySession?
     private var task: Task<Void, Never>?
     private var preparation: Task<URL, Error>?
     var supported: Bool { PhotogrammetrySession.isSupported }
-    var canStart: Bool { supported && !busy && !exporting && source != nil && destination != nil }
+    var canStart: Bool { supported && !busy && !exporting && source != nil }
+    var canSave: Bool { result != nil && !busy && !exporting && (wantUSDZ || wantOBJ || wantSTL) }
     func log(_ text: String) { messages.append(text) }
+
+    // Do not silently discard an unsaved generated model when the input changes.
+    private func discardPreviousResult() -> Bool {
+        guard let previous = result else { return true }
+        if lastSavedFolder == nil {
+            let alert = NSAlert()
+            alert.messageText = "まだ保存されていない3Dメッシュがあります"
+            alert.informativeText = "新しい生成結果に切り替えると、現在のプレビューは破棄されます。"
+            alert.addButton(withTitle: "キャンセル")
+            alert.addButton(withTitle: "破棄して続ける")
+            guard alert.runModal() == .alertSecondButtonReturn else { return false }
+        }
+        result = nil
+        lastSavedFolder = nil
+        try? FileManager.default.removeItem(at: previous.folder)
+        return true
+    }
     func selectSource(_ url: URL) {
         guard !busy && !exporting else { return }
         let folder = InputKind.isFolder(url)
         guard folder || ["mov", "mp4", "m4v"].contains(url.pathExtension.lowercased()) else {
             issue = "写真が入ったフォルダ、または MOV / MP4 動画を選択してください。"; return
         }
+        guard discardPreviousResult() else { return }
         source = url
-        result = nil
+        lastSavedFolder = nil
+        progress = 0
         count = nil
         thumbnail = nil
         if folder {
@@ -107,16 +127,19 @@ final class ScanModel: ObservableObject {
         panel.allowedContentTypes = [.movie, .folder]
         if panel.runModal() == .OK, let url = panel.url { selectSource(url) }
     }
-    func chooseDestination() {
-        let panel = NSOpenPanel()
-        panel.title = "保存先フォルダ"
-        panel.canChooseFiles = false; panel.canChooseDirectories = true
-        panel.canCreateDirectories = true
-        if panel.runModal() == .OK { destination = panel.url }
-    }
     func start() {
-        guard canStart, let source, let destination else { return }
-        let settings = ScanSettings(source: source, base: destination, quality: quality, masking: masking, sensitivity: sensitivity, framesPerSecond: fps)
+        guard canStart, let source else { return }
+        if InputKind.isFolder(source) {
+            let photos = (try? InputKind.images(in: source)) ?? []
+            count = photos.count
+            guard photos.count >= 10 else {
+                issue = "写真が不足しています（\(photos.count)枚）。フォトグラメトリには最低10枚、推奨60枚以上が必要です。"
+                return
+            }
+        }
+        guard discardPreviousResult() else { return }
+        let settings = ScanSettings(source: source, quality: quality, masking: masking, sensitivity: sensitivity, framesPerSecond: fps)
+        lastSavedFolder = nil
         busy = true; cancelling = false; progress = 0; issue = nil; result = nil; messages = []
         stage = "入力を確認中"
         task = Task { await reconstruct(settings) }
@@ -131,9 +154,11 @@ final class ScanModel: ObservableObject {
     private func reconstruct(_ settings: ScanSettings) async {
         defer { busy = false; cancelling = false; session = nil; task = nil; preparation = nil }
         do {
-            let job = settings.base.appendingPathComponent("Scan-" + String(UUID().uuidString.prefix(8)), isDirectory: true)
+            let job = FileManager.default.temporaryDirectory.appendingPathComponent("ScanStudio-" + UUID().uuidString, isDirectory: true)
             try FileManager.default.createDirectory(at: job, withIntermediateDirectories: false)
-            log("保存先: " + job.path)
+            // A completed preview owns the temporary directory. Failed/cancelled jobs are removed.
+            defer { if result?.folder != job { try? FileManager.default.removeItem(at: job) } }
+            log("アプリの一時領域で復元を開始しました。")
             let prep = Task.detached(priority: .userInitiated) { try await prepare(settings: settings, job: job) }
             preparation = prep
             let images = try await prep.value
@@ -168,38 +193,54 @@ final class ScanModel: ObservableObject {
                         throw ScanFailure.message("USDZファイルが生成されませんでした。")
                     }
                     result = ScanResult(folder: job, usdz: output)
-                    progress = 1; stage = "メッシュ生成完了"; log("model.usdz を保存しました。")
+                    progress = 1; stage = "メッシュ生成完了 — 未保存"; log("プレビューが完成しました。「保存」で出力先を選択できます。")
                     return
                 default: break
                 }
             }
             throw ScanFailure.message("復元処理が完了する前に終了しました。")
         } catch is CancellationError {
-            stage = "中止しました"; log("処理を中止しました。途中ファイルは保存先に残ります。")
+            stage = "中止しました"; log("処理を中止しました。一時ファイルを削除しました。")
         } catch {
             if cancelling { stage = "中止しました"; log("処理を中止しました。") }
             else { stage = "エラー"; issue = error.localizedDescription; log(error.localizedDescription) }
         }
     }
-    func export() {
-        guard let result, !busy, !exporting, wantOBJ || wantSTL else { return }
+    func save() {
+        guard canSave, let result else { return }
         let trimmed = targetMM.trimmingCharacters(in: .whitespacesAndNewlines)
         let dimension = Double(trimmed.replacingOccurrences(of: ",", with: "."))
-        if !trimmed.isEmpty && (dimension == nil || !(dimension!.isFinite) || dimension! <= 0) {
+        if (wantOBJ || wantSTL) && !trimmed.isEmpty &&
+            (dimension == nil || !(dimension!.isFinite) || dimension! <= 0) {
             issue = "実寸は正の数値（mm）で入力してください。"; return
         }
-        let obj = wantOBJ, stl = wantSTL, axis = exportAxis
-        exporting = true; issue = nil; stage = "メッシュを書き出し中"
+        let panel = NSOpenPanel()
+        panel.title = "3Dメッシュの保存先を選択"
+        panel.prompt = "保存"
+        panel.message = "選択したフォルダに新規Scanフォルダを作成します。"
+        panel.canChooseFiles = false
+        panel.canChooseDirectories = true
+        panel.canCreateDirectories = true
+        panel.allowsMultipleSelection = false
+        panel.directoryURL = lastSavedFolder?.deletingLastPathComponent()
+        guard panel.runModal() == .OK, let destination = panel.url else { return }
+
+        let usdz = wantUSDZ, obj = wantOBJ, stl = wantSTL, axis = exportAxis
+        exporting = true; issue = nil; stage = "メッシュを保存中"
         Task {
             defer { exporting = false }
             do {
-                let report = try await Task.detached(priority: .userInitiated) {
-                    try runNativeExport(result: result, obj: obj, stl: stl, axis: axis, dimension: dimension)
+                let saved = try await Task.detached(priority: .userInitiated) {
+                    try saveScan(result: result, destination: destination, usdz: usdz, obj: obj, stl: stl, axis: axis, dimension: dimension)
                 }.value
-                log(report); stage = "書き出し完了"
-            } catch { stage = "書き出しエラー"; issue = error.localizedDescription; log(error.localizedDescription) }
+                lastSavedFolder = saved
+                log("保存先: " + saved.path)
+                if let report = try? String(contentsOf: saved.appendingPathComponent("mesh-report.txt"), encoding: .utf8) { log(report) }
+                stage = "保存完了"
+            } catch { stage = "保存エラー — プレビューは保持されています"; issue = error.localizedDescription; log(error.localizedDescription) }
         }
     }
+
 }
 private func prepare(settings: ScanSettings, job: URL) async throws -> URL {
     if InputKind.isFolder(settings.source) { return settings.source }
@@ -281,14 +322,6 @@ struct ContentView: View {
                             Toggle("特徴点を高感度で検出", isOn: $model.sensitivity)
                             Text("最初は標準品質・背景分離ONがおすすめ。空間を撮影した場合は背景分離をOFFに。").font(.caption).foregroundStyle(.secondary)
                         }
-                        section("保存先") {
-                            Button { model.chooseDestination() } label: {
-                                Label(model.destination?.lastPathComponent ?? "フォルダを選択", systemImage: "folder")
-                                    .frame(maxWidth: .infinity, alignment: .leading)
-                            }
-                            Text(model.destination?.path ?? "保存先に個別のScanフォルダを作成します。")
-                                .font(.caption).foregroundStyle(.secondary).lineLimit(3)
-                        }
                         if !model.supported {
                             Text("このMacはRealityKitの形状復元に対応していません。").font(.caption).foregroundStyle(.orange)
                         }
@@ -303,7 +336,9 @@ struct ContentView: View {
                         Spacer()
                         if let result = model.result {
                             Button { NSWorkspace.shared.open(result.usdz) } label: { Label("モデルを開く", systemImage: "arrow.up.forward.app") }
-                            Button { NSWorkspace.shared.activateFileViewerSelecting([result.usdz]) } label: { Label("保存先", systemImage: "folder") }
+                            if let saved = model.lastSavedFolder {
+                                Button { NSWorkspace.shared.activateFileViewerSelecting([saved]) } label: { Label("保存済みファイル", systemImage: "folder") }
+                            }
                         }
                     }
                     ZStack {
@@ -336,8 +371,9 @@ struct ContentView: View {
                         }
                     }
                     Divider()
-                    section("メッシュ書き出し") {
+                    section("保存形式") {
                         HStack {
+                            Toggle("USDZ", isOn: $model.wantUSDZ).toggleStyle(.checkbox)
                             Toggle("OBJ", isOn: $model.wantOBJ).toggleStyle(.checkbox)
                             Toggle("STL", isOn: $model.wantSTL).toggleStyle(.checkbox)
                             Spacer()
@@ -348,13 +384,14 @@ struct ContentView: View {
                             Picker("軸", selection: $model.exportAxis) {
                                 ForEach(["X", "Y", "Z"], id: \.self) { Text($0).tag($0) }
                             }.labelsHidden().frame(width: 64)
-                            TextField("寸法", text: $model.targetMM).frame(width: 92)
+                            TextField("寸法", text: $model.targetMM).frame(width: 92).disabled(!model.wantOBJ && !model.wantSTL)
                             Text("mm").font(.caption).foregroundStyle(.secondary)
                             Spacer()
-                            Button("書き出す") { model.export() }
-                                .disabled(model.result == nil || (!model.wantOBJ && !model.wantSTL))
+                            Button { model.save() } label: { Label("保存…", systemImage: "square.and.arrow.down") }
+                                .buttonStyle(.borderedProminent).tint(.teal)
+                                .disabled(!model.canSave)
                         }
-                        Text("USDZはテクスチャ付き。OBJ（m）・STL（mm）は形状のみ。閉じたメッシュは保証しません。")
+                        Text("生成後に「保存…」で保存先を指定。USDZはテクスチャ付き・実寸補正なし。OBJ（m）・STL（mm）は形状のみ。")
                             .font(.caption).foregroundStyle(.secondary)
                     }.disabled(model.busy || model.exporting)
                     DisclosureGroup("処理ログ") {

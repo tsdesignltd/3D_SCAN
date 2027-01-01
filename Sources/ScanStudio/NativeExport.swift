@@ -68,10 +68,23 @@ private func triangles(from element: SCNGeometryElement, count: Int, flip: Bool)
     }
 }
 
-func runNativeExport(result: ScanResult, obj: Bool, stl: Bool, axis: String, dimension: Double?) throws -> String {
-    let scene = try SCNScene(url: result.usdz, options: nil)
-    let dir = result.folder.appendingPathComponent("Export-" + String(UUID().uuidString.prefix(8)), isDirectory: true)
-    return try exportScene(scene, to: dir, obj: obj, stl: stl, axis: axis, dimension: dimension)
+// Stage on the destination volume, publish only after every requested format succeeds.
+func saveScan(result: ScanResult, destination: URL, usdz: Bool, obj: Bool, stl: Bool, axis: String, dimension: Double?) throws -> URL {
+    guard usdz || obj || stl else { throw ScanFailure.message("出力形式を選択してください。") }
+    let fm = FileManager.default
+    let id = UUID().uuidString
+    let staging = destination.appendingPathComponent(".ScanStudio-" + id + ".partial", isDirectory: true)
+    let target = destination.appendingPathComponent("Scan-" + String(id.prefix(8)), isDirectory: true)
+    defer { try? fm.removeItem(at: staging) }
+    if obj || stl {
+        let scene = try SCNScene(url: result.usdz, options: nil)
+        _ = try exportScene(scene, to: staging, obj: obj, stl: stl, axis: axis, dimension: dimension)
+    } else {
+        try fm.createDirectory(at: staging, withIntermediateDirectories: false)
+    }
+    if usdz { try fm.copyItem(at: result.usdz, to: staging.appendingPathComponent("model.usdz")) }
+    try fm.moveItem(at: staging, to: target)
+    return target
 }
 
 // SceneKit imports the USDZ; export the actual world-space triangles, not a rendered picture.
