@@ -69,7 +69,7 @@ struct NanoBananaClient {
     }
     static func prompt(azimuth: Int, elevation: Int) -> String {
         """
-        Create exactly ONE photorealistic reference photograph of the identical physical object in the supplied images, for approximate 3D photogrammetry. The first reference defines the starting camera direction (0 degrees). Move the camera clockwise around the stationary object to azimuth \(azimuth) degrees relative to that first reference, elevation \(elevation) degrees above the horizontal plane. The other reference photos show the same object from other directions; reconcile them. Preserve the exact geometry, proportions, details, materials, colors, markings and component positions wherever visible. Infer unseen surfaces conservatively without redesigning. Use an ordinary approximately 50 mm perspective camera, with the entire object centered, same scale, neutral matte background, soft even lighting, no cropped parts. No collage, text labels, diagrams, overlays, changes to the object, added parts, or multiple copies. Output a single image only.
+        Create exactly ONE photorealistic reference photograph of the identical physical object in the supplied images, for approximate 3D photogrammetry. The first reference defines the starting camera direction (0 degrees). Move the camera clockwise around the stationary object to azimuth \(azimuth) degrees relative to that first reference, elevation \(elevation) degrees above the horizontal plane. The other reference photos show the same object from other directions; reconcile them. Preserve the exact geometry, proportions, details, materials, colors, markings and component positions wherever visible. Infer unseen surfaces conservatively without redesigning. Use an ordinary approximately 50 mm perspective camera, with the entire object centered, same scale, uniform mid-gray seamless background, no ground plane, no scenery, no cast shadow, soft even lighting, no cropped parts. No collage, text labels, diagrams, overlays, changes to the object, added parts, or multiple copies. Output a single image only.
         """
     }
     func request(references: [Data], azimuth: Int, elevation: Int) throws -> URLRequest {
@@ -135,15 +135,7 @@ struct NanoBananaClient {
     }
 }
 
-private func jpeg(_ source: CGImageSource, maxSize: Int = 1024) throws -> Data {
-    let options: [CFString: Any] = [
-        kCGImageSourceCreateThumbnailFromImageAlways: true,
-        kCGImageSourceCreateThumbnailWithTransform: true,
-        kCGImageSourceThumbnailMaxPixelSize: maxSize
-    ]
-    guard let cg = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary) else {
-        throw ScanFailure.message("画像を読み込めませんでした。")
-    }
+func encodeJPEG(_ cg: CGImage) throws -> Data {
     let bytes = NSMutableData()
     guard let destination = CGImageDestinationCreateWithData(bytes, UTType.jpeg.identifier as CFString, 1, nil) else {
         throw ScanFailure.message("JPEGに変換できませんでした。")
@@ -161,16 +153,24 @@ func prepareAI(plan: AIPlan, folder: URL, onProgress: @Sendable (Int, Int) async
         guard let source = CGImageSourceCreateWithURL(photo as CFURL, nil) else {
             throw ScanFailure.message("参照画像を読み込めません: \(photo.lastPathComponent)")
         }
-        if i < NanoBananaClient.maxReferences { references.append(try jpeg(source)) }
-        // Keep the original image, not a synthetic copy, in the reconstruction set.
-        let target = folder.appendingPathComponent(String(format: "real_%02d", i + 1)).appendingPathExtension(photo.pathExtension.lowercased())
-        try FileManager.default.copyItem(at: photo, to: target)
+        let clean = try Background.remove(source, name: photo.lastPathComponent)
+        let target = folder.appendingPathComponent(String(format: "real_%02d.jpg", i + 1))
+        try encodeJPEG(clean).write(to: target, options: .atomic)
+        if i < NanoBananaClient.maxReferences {
+            let opts: [CFString: Any] = [kCGImageSourceCreateThumbnailFromImageAlways: true, kCGImageSourceThumbnailMaxPixelSize: 1024]
+            guard let processed = CGImageSourceCreateWithURL(target as CFURL, nil),
+                  let small = CGImageSourceCreateThumbnailAtIndex(processed, 0, opts as CFDictionary) else {
+                throw ScanFailure.message("送信用の画像を縮小できませんでした。")
+            }
+            references.append(try encodeJPEG(small))
+        }
     }
     let client = NanoBananaClient(apiKey: plan.apiKey)
     let config = URLSessionConfiguration.ephemeral
     config.timeoutIntervalForResource = 240
     let session = URLSession(configuration: config)
     defer { session.invalidateAndCancel() }
+    var skipped = 0
     await onProgress(0, plan.count)
     for (i, angle) in NanoBananaClient.angles(count: plan.count).enumerated() {
         try Task.checkCancellation()
@@ -180,8 +180,20 @@ func prepareAI(plan: AIPlan, folder: URL, onProgress: @Sendable (Int, Int) async
             throw ScanFailure.message("補完画像のデータが無効です。")
         }
         let file = folder.appendingPathComponent(String(format: "ai_%02d_az%03d_el%02d.jpg", i + 1, angle.azimuth, angle.elevation))
-        try jpeg(source).write(to: file, options: .atomic)
+        do {
+            let clean = try Background.remove(source, name: file.lastPathComponent, limit: 1024)
+            try encodeJPEG(clean).write(to: file, options: .atomic)
+        } catch {
+            let rejected = folder.deletingLastPathComponent().appendingPathComponent("unmasked", isDirectory: true)
+            try FileManager.default.createDirectory(at: rejected, withIntermediateDirectories: true)
+            let ext = (CGImageSourceGetType(source) as String?) == "public.png" ? "png" : "jpg"
+            try data.write(to: rejected.appendingPathComponent(file.deletingPathExtension().lastPathComponent + "." + ext), options: .atomic)
+            skipped += 1
+        }
         await onProgress(i + 1, plan.count)
+    }
+    if skipped > 0 && plan.count + plan.photos.count - skipped < 10 {
+        throw ScanFailure.message("背景削除後の画像が10枚未満です。除外画像は補完画像の隣の unmasked フォルダにあります。")
     }
     return folder
 }

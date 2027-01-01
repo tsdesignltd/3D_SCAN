@@ -41,6 +41,7 @@ struct ScanSettings {
     let masking: Bool
     let sensitivity: Bool
     let framesPerSecond: Double
+    let cleanFolder: Bool
     let aiPlan: AIPlan?
 }
 enum InputKind {
@@ -59,6 +60,7 @@ enum InputKind {
 final class ScanModel: ObservableObject {
     @Published var source: URL?
     @Published private(set) var lastSavedFolder: URL?
+    @Published var cleanFolder = false
     @Published var useAI = false
     @Published var aiCount = 12
     @Published var supplementedFolder: URL?
@@ -135,6 +137,7 @@ final class ScanModel: ObservableObject {
             issue = "写真、写真フォルダ、または MOV / MP4 動画を選択してください。"; return
         }
         guard discardPreviousResult() else { return }
+        cleanFolder = false
         source = url
         lastSavedFolder = nil
         progress = 0
@@ -173,7 +176,7 @@ final class ScanModel: ObservableObject {
             let estimate = Double(aiCount) * NanoBananaClient.outputPriceUSD
             let alert = NSAlert()
             alert.messageText = "Nano Banana 3で画像を補完しますか？"
-            alert.informativeText = "Googleに参照写真 \(selected.count) 枚（最大4枚・ファイル名順）を送信し、補完画像 \(aiCount) 枚を生成します。画像出力だけの概算は $\(String(format: "%.2f", estimate)) です。入力・推論料金等が別途かかり、実際の料金はGoogle側の請求によります。中止しても送信済みの処理は課金される場合があります。写真のない角度はAIによる推定であり、形状や寸法の正確性は保証されません。"
+            alert.informativeText = "Macで背景を削除後、Googleに参照写真 \(selected.count) 枚（最大4枚・ファイル名順）を送信し、補完画像 \(aiCount) 枚を生成します。画像出力だけの概算は $\(String(format: "%.2f", estimate)) です。入力・推論料金等が別途かかり、実際の料金はGoogle側の請求によります。中止しても送信済みの処理は課金される場合があります。写真のない角度はAIによる推定であり、形状や寸法の正確性は保証されません。"
             alert.addButton(withTitle: "キャンセル")
             alert.addButton(withTitle: "同意して生成")
             guard alert.runModal() == .alertSecondButtonReturn else { return }
@@ -189,7 +192,7 @@ final class ScanModel: ObservableObject {
             issue = "写真1枚の場合はAI画像補完を選択してください。"; return
         }
         guard discardPreviousResult() else { return }
-        let settings = ScanSettings(source: source, quality: quality, masking: masking, sensitivity: sensitivity, framesPerSecond: fps, aiPlan: aiPlan)
+        let settings = ScanSettings(source: source, quality: quality, masking: masking, sensitivity: sensitivity, framesPerSecond: fps, cleanFolder: !useAI && cleanFolder && InputKind.isFolder(source), aiPlan: aiPlan)
         lastSavedFolder = nil
         busy = true; cancelling = false; progress = 0; issue = nil; result = nil; messages = []
         stage = "入力を確認中"
@@ -214,13 +217,20 @@ final class ScanModel: ObservableObject {
             if let plan = settings.aiPlan {
                 let frames = job.appendingPathComponent("frames", isDirectory: true)
                 supplementedFolder = frames
-                stage = "Nano Banana 3で画像補完中"
+                stage = "送信前にMacで背景を削除中"
                 log("Google APIで参照写真 \(min(plan.photos.count, NanoBananaClient.maxReferences)) 枚から \(plan.count) 枚の補完画像を生成します。")
                 let report: @Sendable (Int, Int) async -> Void = { [weak self] done, total in
                     await self?.updateAIProgress(done: done, total: total)
                 }
                 prep = Task.detached(priority: .userInitiated) {
                     try await prepareAI(plan: plan, folder: frames, onProgress: report)
+                }
+            } else if settings.cleanFolder {
+                let frames = job.appendingPathComponent("frames", isDirectory: true)
+                supplementedFolder = frames
+                stage = "Macで背景を削除中（API不使用）"
+                prep = Task.detached(priority: .userInitiated) {
+                    try Background.localFolder(InputKind.images(in: settings.source), output: frames)
                 }
             } else {
                 prep = Task.detached(priority: .userInitiated) { try await prepare(settings: settings, job: job) }
@@ -231,6 +241,10 @@ final class ScanModel: ObservableObject {
             if cancelling { throw CancellationError() }
             let number = try InputKind.images(in: images).count
             guard number >= 10 else { throw ScanFailure.message("写真が不足しています。最低10枚、推奨60枚以上で撮影してください。") }
+            if let plan = settings.aiPlan {
+                let omitted = plan.photos.count + plan.count - number
+                if omitted > 0 { log("背景削除に失敗した生成画像 " + String(omitted) + " 枚を除外。補完画像の隣の unmasked フォルダに保持しました。") }
+            }
             count = number
             log("入力写真: \(number) 枚")
             stage = "3D形状を復元中"
@@ -396,7 +410,11 @@ struct ContentView: View {
                         }
                         section("画像補完") {
                             Toggle("AI画像補完（Nano Banana 3）", isOn: $model.useAI)
+                            if !model.useAI, let source = model.source, InputKind.isFolder(source) {
+                                Toggle("復元前に背景を削除（Mac内）", isOn: $model.cleanFolder)
+                            }
                             if model.useAI {
+                                Text("送信前の写真と生成画像の背景をMacで削除し、グレーに統一します。").font(.caption).foregroundStyle(.secondary)
                                 Picker("補完枚数", selection: $model.aiCount) {
                                     ForEach([12, 18, 24], id: \.self) { Text("\($0) 枚").tag($0) }
                                 }
@@ -415,7 +433,7 @@ struct ContentView: View {
                             Picker("品質", selection: $model.quality) {
                                 ForEach(Quality.allCases) { Text($0.rawValue).tag($0) }
                             }
-                            Toggle("背景を自動分離", isOn: $model.masking)
+                            Toggle("復元時に背景を自動分離", isOn: $model.masking)
                             Toggle("特徴点を高感度で検出", isOn: $model.sensitivity)
                             Text("最初は標準品質・背景分離ONがおすすめ。空間を撮影した場合は背景分離をOFFに。").font(.caption).foregroundStyle(.secondary)
                         }

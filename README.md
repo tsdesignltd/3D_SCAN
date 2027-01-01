@@ -1,10 +1,10 @@
-# Scan Studio 0.3.0 — Apple Silicon Mac用ローカル3Dスキャン
+# Scan Studio 0.3.1 — Apple Silicon Mac用ローカル3Dスキャン
 
 写真フォルダまたは動画から、Apple RealityKit Object Captureでテクスチャ付き3Dメッシュを生成するSwiftUIアプリです。通常モードではクラウドAPI・Blender・Pythonは不要です。AI画像補完モードはGoogle Gemini APIを利用します。Gaussian Splattingではありません。
 
 ## インストール
 
-- [GitHub Releases](https://github.com/tsdesignltd/3D_SCAN/releases) から `ScanStudio_0.3.0_macOS_arm64.dmg` を取得（ビルド成功後に公開）。
+- [GitHub Releases](https://github.com/tsdesignltd/3D_SCAN/releases) から `ScanStudio_0.3.1_macOS_arm64.dmg` を取得（ビルド成功後に公開）。
 - DMGを開き、Scan Studio.appをApplicationsへドラッグ。macOS 14以上・Apple Silicon専用です。
 - Appleによる公証はしていません（ad-hoc署名）。初回起動がGatekeeperに阻止された場合は、配布元を確認のうえ、macOSの「システム設定 > プライバシーとセキュリティ」に当該アプリの許可が出る場合に限り利用してください。セキュリティ機能を全体で無効にする必要はありません。
 
@@ -15,6 +15,10 @@
 3. アプリ内でプレビューし、USDZ/OBJ/STLの保存形式を選んで「保存…」を押し、保存先フォルダを選択します。選択した場所に新規Scanフォルダを作成します。任意にX/Y/Zの実測寸法（mm）を指定するとOBJ/STLを均一スケールします（USDZは元のまま）。未保存のプレビューはアプリの終了前に必ず保存してください。
 4. OBJはメートル、STLはmm、座標軸は元のSceneKitシーンを維持します。OBJ/STLは形状のみで、テクスチャ付きデータはUSDZを使用してください。
 5. mesh-report.txtで三角形数・頂点数・寸法を確認。穴埋め、自己交差・壁厚の診断や閉形状の保証はありません。3Dプリント前にスライサーで確認してください。
+
+## 背景削除
+AI補完ではMacのVisionで元写真の背景を削除した後に参照画像を送信し、生成画像にも背景削除を適用します。元ファイルは変更せず、位置と構図を保ったグレー背景のJPEGを使います（元写真の長辺上限4096px）。認識された前景が複数あるとすべて残ります。元写真で失敗したら送信前に停止し、生成画像で失敗した場合は一時領域の unmasked に分離します。
+旧版の補完画像はフォルダを入力し、AI画像補完をOFFにして「復元前に背景を削除（Mac内）」をONにすると再課金なしで処理できます。復元時の自動分離は別の設定です。
 
 ## AI画像補完（Nano Banana 3）
 - 「AI画像補完」をONにし、[Google AI Studio](https://aistudio.google.com/apikey)で取得したAPIキーを設定します。キーはmacOSキーチェーンに保存します。Google側で課金設定・モデル利用権限が必要です。
@@ -38,7 +42,7 @@ bash build.sh --open
 bash make_dmg.sh
 ```
 
-DMGは `dist/ScanStudio_0.3.0_macOS_arm64.dmg`。GitHub ActionsもmacOS arm64ランナーでテスト、ビルド、署名検証、DMG作成・検証を行い、成功時にReleasesへ登録します。
+DMGは `dist/ScanStudio_0.3.1_macOS_arm64.dmg`。GitHub ActionsもmacOS arm64ランナーでテスト、ビルド、署名検証、DMG作成・検証を行い、成功時にReleasesへ登録します。
 
 ### 制約
 
