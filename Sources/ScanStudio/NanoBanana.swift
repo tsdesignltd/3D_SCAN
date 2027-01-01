@@ -52,10 +52,20 @@ struct NanoBananaClient {
     let apiKey: String
 
     static func angles(count: Int) -> [(azimuth: Int, elevation: Int)] {
+        guard count >= 3 else { return [] }
         let upper = count / 3
         let level = count - upper
-        return (0..<level).map { (Int(360 * $0 / level + 360 / (2 * level)), 0) }
-            + (0..<upper).map { (360 * $0 / upper, 35) }
+        var result: [(azimuth: Int, elevation: Int)] = []
+        let offset = 360 / (2 * level)
+        for i in 0..<level {
+            let azimuth = 360 * i / level + offset
+            result.append((azimuth: azimuth, elevation: 0))
+        }
+        for i in 0..<upper {
+            let azimuth = 360 * i / upper
+            result.append((azimuth: azimuth, elevation: 35))
+        }
+        return result
     }
     static func prompt(azimuth: Int, elevation: Int) -> String {
         """

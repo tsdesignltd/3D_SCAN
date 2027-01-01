@@ -216,10 +216,11 @@ final class ScanModel: ObservableObject {
                 supplementedFolder = frames
                 stage = "Nano Banana 3で画像補完中"
                 log("Google APIで参照写真 \(min(plan.photos.count, NanoBananaClient.maxReferences)) 枚から \(plan.count) 枚の補完画像を生成します。")
-                prep = Task.detached(priority: .userInitiated) { [weak self] in
-                    try await prepareAI(plan: plan, folder: frames) { done, total in
-                        await self?.updateAIProgress(done: done, total: total)
-                    }
+                let report: @Sendable (Int, Int) async -> Void = { [weak self] done, total in
+                    await self?.updateAIProgress(done: done, total: total)
+                }
+                prep = Task.detached(priority: .userInitiated) {
+                    try await prepareAI(plan: plan, folder: frames, onProgress: report)
                 }
             } else {
                 prep = Task.detached(priority: .userInitiated) { try await prepare(settings: settings, job: job) }
