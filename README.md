@@ -1,10 +1,10 @@
-# Scan Studio 0.2 — Apple Silicon Mac用ローカル3Dスキャン
+# Scan Studio 0.2.1 — Apple Silicon Mac用ローカル3Dスキャン
 
 写真フォルダまたは動画から、Apple RealityKit Object Captureでテクスチャ付き3Dメッシュを生成するSwiftUIアプリです。クラウドAPI・Blender・Pythonは不要です。Gaussian Splattingではありません。
 
 ## インストール
 
-- [GitHub Releases](https://github.com/tsdesignltd/3D_SCAN/releases) から `ScanStudio_0.2.0_macOS_arm64.dmg` を取得（ビルド成功後に公開）。
+- [GitHub Releases](https://github.com/tsdesignltd/3D_SCAN/releases) から `ScanStudio_0.2.1_macOS_arm64.dmg` を取得（ビルド成功後に公開）。
 - DMGを開き、Scan Studio.appをApplicationsへドラッグ。macOS 14以上・Apple Silicon専用です。
 - Appleによる公証はしていません（ad-hoc署名）。初回起動がGatekeeperに阻止された場合は、配布元を確認のうえ、macOSの「システム設定 > プライバシーとセキュリティ」に当該アプリの許可が出る場合に限り利用してください。セキュリティ機能を全体で無効にする必要はありません。
 
@@ -30,7 +30,7 @@ bash build.sh --open
 bash make_dmg.sh
 ```
 
-DMGは `dist/ScanStudio_0.2.0_macOS_arm64.dmg`。GitHub ActionsもmacOS arm64ランナーでテスト、ビルド、署名検証、DMG作成・検証を行い、成功時にReleasesへ登録します。
+DMGは `dist/ScanStudio_0.2.1_macOS_arm64.dmg`。GitHub ActionsもmacOS arm64ランナーでテスト、ビルド、署名検証、DMG作成・検証を行い、成功時にReleasesへ登録します。
 
 ### 制約
 

@@ -5,7 +5,7 @@ on:
     paths:
       - 'Sources/**'
       - 'Tests/**'
-      - 'Resources/Info.plist'
+      - 'Resources/**'
       - 'Package.swift'
       - 'build.sh'
       - 'make_dmg.sh'
