@@ -9,7 +9,7 @@ import SceneKit
 @main
 @MainActor
 struct ScanStudioApp: App {
-    var body: some Scene {
+    var body: some SwiftUI.Scene {
         WindowGroup("Scan Studio") { ContentView().frame(minWidth: 900, minHeight: 650) }
             .defaultSize(width: 1120, height: 760)
     }
