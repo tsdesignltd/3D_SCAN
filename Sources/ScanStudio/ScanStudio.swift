@@ -58,7 +58,7 @@ enum InputKind {
 final class ScanModel: ObservableObject {
     @Published var source: URL?
     @Published var destination: URL?
-    @Published var quality: Quality = .full
+    @Published var quality: Quality = .medium
     @Published var masking = true
     @Published var sensitivity = false
     @Published var fps = 2.0
@@ -72,7 +72,6 @@ final class ScanModel: ObservableObject {
     @Published var issue: String?
     @Published var count: Int?
     @Published var thumbnail: NSImage?
-    @Published var blender: URL? = nil
     @Published var targetMM = ""
     @Published var exportAxis = "Z"
     @Published var wantOBJ = true
@@ -82,11 +81,6 @@ final class ScanModel: ObservableObject {
     private var preparation: Task<URL, Error>?
     var supported: Bool { PhotogrammetrySession.isSupported }
     var canStart: Bool { supported && !busy && !exporting && source != nil && destination != nil }
-    var blenderURL: URL? {
-        if let blender { return blender }
-        let url = URL(fileURLWithPath: "/Applications/Blender.app/Contents/MacOS/Blender")
-        return FileManager.default.isExecutableFile(atPath: url.path) ? url : nil
-    }
     func log(_ text: String) { messages.append(text) }
     func selectSource(_ url: URL) {
         guard !busy && !exporting else { return }
@@ -119,17 +113,6 @@ final class ScanModel: ObservableObject {
         panel.canChooseFiles = false; panel.canChooseDirectories = true
         panel.canCreateDirectories = true
         if panel.runModal() == .OK { destination = panel.url }
-    }
-    func chooseBlender() {
-        let panel = NSOpenPanel()
-        panel.title = "Blender.app を選択"
-        panel.canChooseFiles = true; panel.canChooseDirectories = false
-        panel.allowedContentTypes = [.applicationBundle]
-        if panel.runModal() == .OK, let selected = panel.url {
-            let binary = selected.appendingPathComponent("Contents/MacOS/Blender")
-            if FileManager.default.isExecutableFile(atPath: binary.path) { blender = binary }
-            else { issue = "Blenderの実行ファイルを発見できませんでした。" }
-        }
     }
     func start() {
         guard canStart, let source, let destination else { return }
@@ -199,23 +182,19 @@ final class ScanModel: ObservableObject {
         }
     }
     func export() {
-        guard let result, let blenderURL, !busy, !exporting, wantOBJ || wantSTL else { return }
+        guard let result, !busy, !exporting, wantOBJ || wantSTL else { return }
         let trimmed = targetMM.trimmingCharacters(in: .whitespacesAndNewlines)
         let dimension = Double(trimmed.replacingOccurrences(of: ",", with: "."))
         if !trimmed.isEmpty && (dimension == nil || !(dimension!.isFinite) || dimension! <= 0) {
             issue = "実寸は正の数値（mm）で入力してください。"; return
         }
-        let script = Bundle.main.resourceURL?.appendingPathComponent("export_mesh.py")
-        guard let script, FileManager.default.fileExists(atPath: script.path) else {
-            issue = "変換スクリプトがありません。アプリを build.sh から作成してください。"; return
-        }
         let obj = wantOBJ, stl = wantSTL, axis = exportAxis
-        exporting = true; issue = nil; stage = "Blenderで変換中"
+        exporting = true; issue = nil; stage = "メッシュを書き出し中"
         Task {
             defer { exporting = false }
             do {
                 let report = try await Task.detached(priority: .userInitiated) {
-                    try runExport(binary: blenderURL, script: script, result: result, obj: obj, stl: stl, axis: axis, dimension: dimension)
+                    try runNativeExport(result: result, obj: obj, stl: stl, axis: axis, dimension: dimension)
                 }.value
                 log(report); stage = "書き出し完了"
             } catch { stage = "書き出しエラー"; issue = error.localizedDescription; log(error.localizedDescription) }
@@ -249,29 +228,6 @@ private func prepare(settings: ScanSettings, job: URL) async throws -> URL {
     guard written >= 10 else { throw ScanFailure.message("動画から十分な画像を取り出せませんでした。長めの動画を使用してください。") }
     return folder
 }
-private func runExport(binary: URL, script: URL, result: ScanResult, obj: Bool, stl: Bool, axis: String, dimension: Double?) throws -> String {
-    let exportDir = result.folder.appendingPathComponent("Export-" + String(UUID().uuidString.prefix(8)), isDirectory: true)
-    try FileManager.default.createDirectory(at: exportDir, withIntermediateDirectories: false)
-    let logURL = exportDir.appendingPathComponent("blender.log")
-    _ = FileManager.default.createFile(atPath: logURL.path, contents: nil)
-    let handle = try FileHandle(forWritingTo: logURL)
-    defer { try? handle.close() }
-    let process = Process()
-    process.executableURL = binary
-    process.arguments = ["--background", "--factory-startup", "--python-exit-code", "1", "--python", script.path, "--", result.usdz.path, exportDir.path, obj ? "1":"0", stl ? "1":"0", axis, dimension.map { String($0) } ?? ""]
-    process.standardOutput = handle; process.standardError = handle
-    try process.run()
-    process.waitUntilExit()
-    guard process.terminationStatus == 0 else { throw ScanFailure.message("Blenderでの変換に失敗しました。詳細: \(logURL.path)") }
-    for (enabled, name) in [(obj, "model.obj"), (stl, "model.stl")] where enabled {
-        guard FileManager.default.fileExists(atPath: exportDir.appendingPathComponent(name).path) else {
-            throw ScanFailure.message("変換後の \(name) が見つかりません。")
-        }
-    }
-    let report = (try? String(contentsOf: exportDir.appendingPathComponent("mesh-report.txt"), encoding: .utf8)) ?? ""
-    return "保存先: \(exportDir.path)\n" + report
-}
-
 @MainActor
 struct ContentView: View {
     @StateObject private var model = ScanModel()
@@ -385,11 +341,7 @@ struct ContentView: View {
                             Toggle("OBJ", isOn: $model.wantOBJ).toggleStyle(.checkbox)
                             Toggle("STL", isOn: $model.wantSTL).toggleStyle(.checkbox)
                             Spacer()
-                            if model.blenderURL == nil {
-                                Button("Blenderを選択") { model.chooseBlender() }
-                            } else {
-                                Label("Blender検出済み", systemImage: "checkmark.circle").font(.caption).foregroundStyle(.green)
-                            }
+
                         }
                         HStack {
                             Text("実寸補正（任意）").font(.caption)
@@ -400,9 +352,9 @@ struct ContentView: View {
                             Text("mm").font(.caption).foregroundStyle(.secondary)
                             Spacer()
                             Button("書き出す") { model.export() }
-                                .disabled(model.result == nil || model.blenderURL == nil || (!model.wantOBJ && !model.wantSTL))
+                                .disabled(model.result == nil || (!model.wantOBJ && !model.wantSTL))
                         }
-                        Text("USDZは自動保存。OBJはメートル、STLはmmで出力します。閉じたメッシュは保証しません。")
+                        Text("USDZはテクスチャ付き。OBJ（m）・STL（mm）は形状のみ。閉じたメッシュは保証しません。")
                             .font(.caption).foregroundStyle(.secondary)
                     }.disabled(model.busy || model.exporting)
                     DisclosureGroup("処理ログ") {

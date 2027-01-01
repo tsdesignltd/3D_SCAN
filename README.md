@@ -1,48 +1,39 @@
-# Scan Studio 0.1 — Mac用ローカル3Dスキャン
+# Scan Studio 0.2 — Apple Silicon Mac用ローカル3Dスキャン
 
-写真フォルダまたは動画から、Apple RealityKit Object Captureでテクスチャ付きメッシュを生成します。クラウドAPIはありません。SwiftUI製のネイティブmacOSアプリです。Gaussian Splattingの学習アプリではありません。
+写真フォルダまたは動画から、Apple RealityKit Object Captureでテクスチャ付き3Dメッシュを生成するSwiftUIアプリです。クラウドAPI・Blender・Pythonは不要です。Gaussian Splattingではありません。
 
-## 必要環境
-- Apple Silicon Mac推奨、macOS 14以上。アプリ起動時にObject Captureの対応状況を表示します。
-- Xcode Command Line Tools（Swift 5.9以上）；必要ならフルXcode。
-- OBJ/STL出力のみ Blender 4.2以降。USDZ生成には不要。
-- 十分な空き容量。動画は最大300枚のJPEGを新規ジョブフォルダに保存します。
+## インストール
 
-## インストール（Macのターミナル）
-1. ZIPを展開。
-2. 未導入なら `xcode-select --install` を実行。
-3. ターミナルで `cd `（末尾に半角スペース）と入力し、展開した ScanStudio フォルダをターミナルにドラッグしてEnter。
-4. `bash build.sh` を実行。ビルドできたら dist/Scan Studio.app が開きます。
-5. Finderで.appをアプリケーションフォルダに移動できます。アプリはローカルのad-hoc署名で、Appleによる公証はしていません。
+- [GitHub Releases](https://github.com/tsdesignltd/3D_SCAN/releases) から `ScanStudio_0.2.0_macOS_arm64.dmg` を取得（ビルド成功後に公開）。
+- DMGを開き、Scan Studio.appをApplicationsへドラッグ。macOS 14以上・Apple Silicon専用です。
+- Appleによる公証はしていません（ad-hoc署名）。初回起動がGatekeeperに阻止された場合は、配布元を確認のうえ、macOSの「システム設定 > プライバシーとセキュリティ」に当該アプリの許可が出る場合に限り利用してください。セキュリティ機能を全体で無効にする必要はありません。
 
 ## 操作
+
 1. 写真フォルダ（JPEG、HEIC、PNG、TIFF）またはMOV/MP4/M4Vを選択またはドラッグ。
-2. 保存先を指定。品質は標準から試し、必要に応じて高精細に。
-3. 「3Dメッシュを生成」。成功するとジョブフォルダに model.usdz ができます。
-4. 「モデルを開く」でmacOSの既定ビューア、またはアプリ内プレビュー。ファイルはFinderで確認できます。
-5. Blenderを /Applications にインストールしておくと自動検出。別の場所の場合は選択。
-6. OBJ/STLを選び「書き出す」。変換結果はジョブの新規 Export-... フォルダに保存。元のUSDZは変更しません。
-7. Blenderのインポート直後の座標軸に対応するX/Y/Zの実測寸法（mm）を指定すると、全体を均一スケールします。指定がなければ元データのスケールを維持し、STLはメートル基準の数値をmmに変換します。OBJの数値はメートル基準です。読み込み先の単位・軸は必ず確認。
-8. mesh-report.txt に頂点数、面数、境界辺・非多様体辺、バウンディングボックス寸法が出ます。ゼロでも自己交差・壁厚・閉形状を保証するものではありません。
+2. 保存先を指定し、「3Dメッシュを生成」。初回は標準品質推奨。USDZとテクスチャを保存します。
+3. アプリ内でプレビューし、OBJ/STLを選択して書き出し。任意にX/Y/Zの実測寸法（mm）を指定すると全体を均一スケールします。
+4. OBJはメートル、STLはmm、座標軸は元のSceneKitシーンを維持します。OBJ/STLは形状のみで、テクスチャ付きデータはUSDZを使用してください。
+5. mesh-report.txtで三角形数・頂点数・寸法を確認。穴埋め、自己交差・壁厚の診断や閉形状の保証はありません。3Dプリント前にスライサーで確認してください。
 
-## 撮影のコツ
-- 対象物を固定して周囲を高さを変えて3周。60〜120枚を目安にし、隣接画像を約70%以上重ねる。
-- 艶のある金属・透明物・無地の製品は形状復元しづらい。反射を避けた拡散照明を使用。
-- 高精細・動画入力は時間とメモリを多く使います。最初は標準品質、写真入力を推奨。
-- 寸法精度は実測で確認。精密な機械設計や強度に関係する部品の製造用にそのまま使わないこと。
-- 3Dプリント前にBlenderやスライサーで穴、自己交差、壁厚、スケールを確認。
+## 撮影
 
-## 既知の制約
-- この配布物はソースコードとMac上でビルドするスクリプトです。作成環境はLinuxのため、SwiftのmacOS SDKによるコンパイル・実際の写真からの復元は未試験です。
-- Blender変換も実際のBlenderでは未試験です。変換失敗時はExportフォルダ内の blender.log を確認。
-- アプリ内のSceneKitプレビューでUSDZが読み込めない場合は「モデルを開く」を利用。
-- 穴埋めや自動リメッシュは実装していません。元の形状を勝手に改変しない方針です。
-- 復元中・動画抽出中は中止可能。Blender書き出し中は完了まで待ってください。中止や失敗時、途中生成物は保存先に残ります。
-- 元画像は移動・変更しません。ジョブフォルダも上書きしません。
-- 利用するRealityKitはAppleのプロプライエタリAPIです。Blenderは独立した別アプリです。
+対象を固定し、周囲を高さを変えて3周（60〜120枚目安・隣接画像約70%以上重複）。反射・透明・無地の物体は復元困難です。拡散照明を使用してください。寸法精度は実測で確認し、精密な機械設計・強度部品の製造にそのまま使用しないでください。
 
-## Codexで引き継ぐ
-このフォルダをMacのCodexで開き、まず `bash build.sh` を実行。実機ビルドエラーの修正とサンプル写真による復元・OBJ/STL出力の確認を行ってください。
-- Sources/ScanStudio/ScanStudio.swift: UI、Object Capture処理、動画フレーム抽出、変換呼び出し
-- Resources/export_mesh.py: Blenderバックグラウンド変換と基本メッシュ診断
-- build.sh: SwiftPMビルドと.appの作成
+## 開発者向け
+
+Mac（Apple Silicon、macOS 14以上）でXcode Command Line Toolsを用意し、リポジトリ直下で実行。
+
+```bash
+swift test --arch arm64
+bash build.sh --open
+bash make_dmg.sh
+```
+
+DMGは `dist/ScanStudio_0.2.0_macOS_arm64.dmg`。GitHub ActionsもmacOS arm64ランナーでテスト、ビルド、署名検証、DMG作成・検証を行い、成功時にReleasesへ登録します。
+
+### 制約
+
+- Object Capture実行・写真からの復元・実機UI・実際のUSDZインポートは別途実機確認が必要です。
+- ネイティブ書き出しは三角形（およびtriangle strip）の形状を扱います。非対応形式はエラーを表示します。OBJ/STLにテクスチャは含みません。
+- 旧版v0.1のZIPとBlender変換スクリプトは履歴として残していますが、現行ビルドでは使用しません。

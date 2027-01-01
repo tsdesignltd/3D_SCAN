@@ -1,0 +1,52 @@
+name: Build Apple Silicon DMG
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'Sources/**'
+      - 'Tests/**'
+      - 'Resources/Info.plist'
+      - 'Package.swift'
+      - 'build.sh'
+      - 'make_dmg.sh'
+      - '.github/workflows/macos-dmg.yml'
+  workflow_dispatch:
+permissions:
+  contents: write
+concurrency:
+  group: macos-dmg
+  cancel-in-progress: true
+jobs:
+  build:
+    runs-on: macos-15
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - name: Verify native Apple Silicon
+        run: |
+          uname -a
+          test "$(uname -m)" = arm64
+          swift --version
+      - name: Test native mesh export
+        run: swift test --arch arm64
+      - name: Build and verify installer
+        run: bash make_dmg.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ScanStudio-macOS-arm64
+          path: |
+            dist/*.dmg
+            dist/*.sha256
+          if-no-files-found: error
+      - name: Publish installer on GitHub Releases
+        if: github.ref == 'refs/heads/main'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          version="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' Resources/Info.plist)"
+          tag="v$version"
+          if gh release view "$tag" >/dev/null 2>&1; then
+            gh release upload "$tag" dist/*.dmg dist/*.sha256 --clobber
+          else
+            gh release create "$tag" dist/*.dmg dist/*.sha256 --target "$GITHUB_SHA" --title "Scan Studio $version — Apple Silicon" --notes "Native macOS 14+ arm64 app. Drag Scan Studio.app to Applications. Ad-hoc signed, not Apple-notarized. USDZ retains textures; OBJ/STL export geometry."
+          fi
