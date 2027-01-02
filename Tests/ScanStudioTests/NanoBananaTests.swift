@@ -48,8 +48,19 @@ final class NanoBananaTests: XCTestCase {
         XCTAssertThrowsError(try NanoBananaClient.image(from: Data("{\"candidates\":[]}".utf8)))
     }
 
+    func testSixViewsAllowSparseInputs() {
+        XCTAssertEqual(NanoBananaClient.counts, [6, 12, 18, 24])
+        let views = NanoBananaClient.angles(count: 6)
+        XCTAssertEqual(views.filter { $0.elevation == 0 }.count, 4)
+        XCTAssertEqual(views.filter { $0.elevation == 35 }.count, 2)
+        for originals in 1...3 {
+            XCTAssertGreaterThanOrEqual(originals + views.count, NanoBananaClient.minimumImages(supplemented: true))
+        }
+        XCTAssertEqual(NanoBananaClient.minimumImages(supplemented: false), 10)
+    }
+
     func testOrbitCounts() {
-        for count in [12, 18, 24] {
+        for count in NanoBananaClient.counts {
             let angles = NanoBananaClient.angles(count: count)
             XCTAssertEqual(angles.count, count)
             XCTAssertEqual(Set(angles.map { "\($0.azimuth)-\($0.elevation)" }).count, count)

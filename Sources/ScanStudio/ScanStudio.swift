@@ -41,6 +41,7 @@ struct ScanSettings {
     let masking: Bool
     let sensitivity: Bool
     let framesPerSecond: Double
+    let minimumImages: Int
     let cleanFolder: Bool
     let aiPlan: AIPlan?
 }
@@ -165,6 +166,7 @@ final class ScanModel: ObservableObject {
     }
     func start() {
         guard canStart, let source else { return }
+        let minimum = NanoBananaClient.minimumImages(supplemented: useAI || source == supplementedFolder)
         var aiPlan: AIPlan?
         if useAI {
             let photos = InputKind.isFolder(source) ? ((try? InputKind.images(in: source)) ?? []) : (InputKind.isPhoto(source) ? [source] : [])
@@ -180,6 +182,9 @@ final class ScanModel: ObservableObject {
             alert.messageText = "Nano Banana 3で画像を補完しますか？"
             alert.informativeText = "Macで背景を削除後、Googleに参照写真 \(selected.count) 枚（最大4枚・ファイル名順）を送信し、補完画像 \(aiCount) 枚を生成します。画像出力だけの概算は $\(String(format: "%.2f", estimate)) です。入力・推論料金等が別途かかり、実際の料金はGoogle側の請求によります。中止しても送信済みの処理は課金される場合があります。写真のない角度はAIによる推定であり、形状や寸法の正確性は保証されません。"
             alert.addButton(withTitle: "キャンセル")
+            if photos.count + aiCount < 10 {
+                alert.informativeText += "\n\n元写真と合わせて計\(photos.count + aiCount)枚です。少ない枚数では復元に失敗する場合があります。復元に失敗しても画像生成には料金がかかります。"
+            }
             let notes = aiInstructions.trimmingCharacters(in: .whitespacesAndNewlines)
             if !notes.isEmpty {
                 alert.informativeText += "\n\n各画像の生成時にGoogleに送信する追加指示：\n" + String(notes.prefix(160)) + (notes.count > 160 ? "…" : "")
@@ -190,15 +195,15 @@ final class ScanModel: ObservableObject {
         } else if InputKind.isFolder(source) {
             let photos = (try? InputKind.images(in: source)) ?? []
             count = photos.count
-            guard photos.count >= 10 else {
-                issue = "写真が不足しています（\(photos.count)枚）。AI画像補完を選択するか、10枚以上の写真を用意してください。"
+            guard photos.count >= minimum else {
+                issue = "写真が不足しています（\(photos.count)枚）。AI画像補完を選択するか、\(minimum)枚以上の写真を用意してください。"
                 return
             }
         } else if InputKind.isPhoto(source) {
             issue = "写真1枚の場合はAI画像補完を選択してください。"; return
         }
         guard discardPreviousResult() else { return }
-        let settings = ScanSettings(source: source, quality: quality, masking: masking, sensitivity: sensitivity, framesPerSecond: fps, cleanFolder: !useAI && cleanFolder && InputKind.isFolder(source), aiPlan: aiPlan)
+        let settings = ScanSettings(source: source, quality: quality, masking: masking, sensitivity: sensitivity, framesPerSecond: fps, minimumImages: minimum, cleanFolder: !useAI && cleanFolder && InputKind.isFolder(source), aiPlan: aiPlan)
         lastSavedFolder = nil
         busy = true; cancelling = false; progress = 0; issue = nil; result = nil; messages = []
         stage = "入力を確認中"
@@ -246,7 +251,7 @@ final class ScanModel: ObservableObject {
             preparation = nil
             if cancelling { throw CancellationError() }
             let number = try InputKind.images(in: images).count
-            guard number >= 10 else { throw ScanFailure.message("写真が不足しています。最低10枚、推奨60枚以上で撮影してください。") }
+            guard number >= settings.minimumImages else { throw ScanFailure.message("写真が不足しています。最低\(settings.minimumImages)枚、推奨60枚以上で撮影してください。") }
             if let plan = settings.aiPlan {
                 let omitted = plan.photos.count + plan.count - number
                 if omitted > 0 { log("背景削除に失敗した生成画像 " + String(omitted) + " 枚を除外。補完画像の隣の unmasked フォルダに保持しました。") }
@@ -300,8 +305,8 @@ final class ScanModel: ObservableObject {
     }
     func reuseAIImages() {
         guard let folder = supplementedFolder, !busy && !exporting else { return }
-        guard ((try? InputKind.images(in: folder).count) ?? 0) >= 10 else {
-            issue = "復元に使える画像が10枚以上必要です。補完済み画像はFinderで確認できます。"; return
+        guard ((try? InputKind.images(in: folder).count) ?? 0) >= NanoBananaClient.minimumImages(supplemented: true) else {
+            issue = "復元に使える画像が6枚以上必要です。補完済み画像はFinderで確認できます。"; return
         }
         selectSource(folder)
         if source == folder { useAI = false }
@@ -435,7 +440,7 @@ struct ContentView: View {
                                         .font(.caption).foregroundStyle(.secondary)
                                 }
                                 Picker("補完枚数", selection: $model.aiCount) {
-                                    ForEach([12, 18, 24], id: \.self) { Text("\($0) 枚").tag($0) }
+                                    ForEach(NanoBananaClient.counts, id: \.self) { Text("\($0) 枚").tag($0) }
                                 }
                                 Text("出力料金の目安 $\(Double(model.aiCount) * NanoBananaClient.outputPriceUSD, specifier: "%.2f") ＋入力・推論料金等")
                                     .font(.caption).foregroundStyle(.secondary)

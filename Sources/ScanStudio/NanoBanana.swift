@@ -50,6 +50,10 @@ struct NanoBananaClient {
     static let model = "gemini-nano-banana-3"
     static let outputPriceUSD = 0.0336
     static let maxReferences = 4
+    static let counts = [6, 12, 18, 24]
+    static func minimumImages(supplemented: Bool) -> Int {
+        supplemented ? 6 : 10
+    }
     let apiKey: String
 
     var instructions: String = ""
@@ -202,8 +206,8 @@ func prepareAI(plan: AIPlan, folder: URL, onProgress: @Sendable (Int, Int) async
         }
         await onProgress(i + 1, plan.count)
     }
-    if skipped > 0 && plan.count + plan.photos.count - skipped < 10 {
-        throw ScanFailure.message("背景削除後の画像が10枚未満です。除外画像は補完画像の隣の unmasked フォルダにあります。")
+    if skipped > 0 && plan.count + plan.photos.count - skipped < NanoBananaClient.minimumImages(supplemented: true) {
+        throw ScanFailure.message("背景削除後の画像が6枚未満です。除外画像は補完画像の隣の unmasked フォルダにあります。")
     }
     return folder
 }
