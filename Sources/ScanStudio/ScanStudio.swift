@@ -63,6 +63,7 @@ final class ScanModel: ObservableObject {
     @Published var cleanFolder = false
     @Published var useAI = false
     @Published var aiCount = 12
+    @Published var aiInstructions = ""
     @Published var supplementedFolder: URL?
     @Published var hasAPIKey = (try? GeminiKeychain.read()) != nil
     @Published var quality: Quality = .medium
@@ -138,6 +139,7 @@ final class ScanModel: ObservableObject {
         }
         guard discardPreviousResult() else { return }
         cleanFolder = false
+        if source != url { aiInstructions = "" }
         source = url
         lastSavedFolder = nil
         progress = 0
@@ -178,9 +180,13 @@ final class ScanModel: ObservableObject {
             alert.messageText = "Nano Banana 3で画像を補完しますか？"
             alert.informativeText = "Macで背景を削除後、Googleに参照写真 \(selected.count) 枚（最大4枚・ファイル名順）を送信し、補完画像 \(aiCount) 枚を生成します。画像出力だけの概算は $\(String(format: "%.2f", estimate)) です。入力・推論料金等が別途かかり、実際の料金はGoogle側の請求によります。中止しても送信済みの処理は課金される場合があります。写真のない角度はAIによる推定であり、形状や寸法の正確性は保証されません。"
             alert.addButton(withTitle: "キャンセル")
+            let notes = aiInstructions.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !notes.isEmpty {
+                alert.informativeText += "\n\n各画像の生成時にGoogleに送信する追加指示：\n" + String(notes.prefix(160)) + (notes.count > 160 ? "…" : "")
+            }
             alert.addButton(withTitle: "同意して生成")
             guard alert.runModal() == .alertSecondButtonReturn else { return }
-            aiPlan = AIPlan(photos: photos, count: aiCount, apiKey: key)
+            aiPlan = AIPlan(photos: photos, count: aiCount, apiKey: key, instructions: notes)
         } else if InputKind.isFolder(source) {
             let photos = (try? InputKind.images(in: source)) ?? []
             count = photos.count
@@ -415,6 +421,19 @@ struct ContentView: View {
                             }
                             if model.useAI {
                                 Text("送信前の写真と生成画像の背景をMacで削除し、グレーに統一します。").font(.caption).foregroundStyle(.secondary)
+                                VStack(alignment: .leading, spacing: 5) {
+                                    HStack {
+                                        Text("追加プロンプト（任意）").font(.callout.weight(.medium))
+                                        Spacer()
+                                        Button("クリア") { model.aiInstructions = "" }
+                                            .controlSize(.small).disabled(model.aiInstructions.isEmpty)
+                                    }
+                                    TextField("例：幌は開いた状態。ホイールの形とスポークの数を保つ。", text: $model.aiInstructions, axis: .vertical)
+                                        .lineLimit(3...8).textFieldStyle(.roundedBorder)
+                                        .accessibilityLabel("AI画像補完の追加プロンプト")
+                                    Text("全角度に共通の指示を写真と一緒にGoogleへ送信します。空欄なら標準設定で生成します。")
+                                        .font(.caption).foregroundStyle(.secondary)
+                                }
                                 Picker("補完枚数", selection: $model.aiCount) {
                                     ForEach([12, 18, 24], id: \.self) { Text("\($0) 枚").tag($0) }
                                 }

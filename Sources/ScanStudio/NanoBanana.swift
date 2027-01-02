@@ -43,6 +43,7 @@ struct AIPlan: Sendable {
     let photos: [URL]
     let count: Int
     let apiKey: String
+    let instructions: String
 }
 
 struct NanoBananaClient {
@@ -50,6 +51,8 @@ struct NanoBananaClient {
     static let outputPriceUSD = 0.0336
     static let maxReferences = 4
     let apiKey: String
+
+    var instructions: String = ""
 
     static func angles(count: Int) -> [(azimuth: Int, elevation: Int)] {
         guard count >= 3 else { return [] }
@@ -67,15 +70,22 @@ struct NanoBananaClient {
         }
         return result
     }
-    static func prompt(azimuth: Int, elevation: Int) -> String {
-        """
+    static func prompt(azimuth: Int, elevation: Int, instructions: String = "") -> String {
+        let base = """
         Create exactly ONE photorealistic reference photograph of the identical physical object in the supplied images, for approximate 3D photogrammetry. The first reference defines the starting camera direction (0 degrees). Move the camera clockwise around the stationary object to azimuth \(azimuth) degrees relative to that first reference, elevation \(elevation) degrees above the horizontal plane. The other reference photos show the same object from other directions; reconcile them. Preserve the exact geometry, proportions, details, materials, colors, markings and component positions wherever visible. Infer unseen surfaces conservatively without redesigning. Use an ordinary approximately 50 mm perspective camera, with the entire object centered, same scale, uniform mid-gray seamless background, no ground plane, no scenery, no cast shadow, soft even lighting, no cropped parts. No collage, text labels, diagrams, overlays, changes to the object, added parts, or multiple copies. Output a single image only.
+        """
+        let notes = instructions.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !notes.isEmpty else { return base }
+        return base + """
+
+        Apply these user instructions consistently to the subject in every view. Keep the requested camera angle, framing, single-image format and neutral background. Do not render these instructions as text.
+        \(notes)
         """
     }
     func request(references: [Data], azimuth: Int, elevation: Int) throws -> URLRequest {
         let url = URL(string: "https://generativelanguage.googleapis.com/v1beta/models/\(Self.model):generateContent")!
         var parts: [[String: Any]] = references.map { ["inlineData": ["mimeType": "image/jpeg", "data": $0.base64EncodedString()]] }
-        parts.append(["text": Self.prompt(azimuth: azimuth, elevation: elevation)])
+        parts.append(["text": Self.prompt(azimuth: azimuth, elevation: elevation, instructions: instructions)])
         let body: [String: Any] = [
             "contents": [["role": "user", "parts": parts]],
             "generationConfig": [
@@ -165,7 +175,7 @@ func prepareAI(plan: AIPlan, folder: URL, onProgress: @Sendable (Int, Int) async
             references.append(try encodeJPEG(small))
         }
     }
-    let client = NanoBananaClient(apiKey: plan.apiKey)
+    let client = NanoBananaClient(apiKey: plan.apiKey, instructions: plan.instructions)
     let config = URLSessionConfiguration.ephemeral
     config.timeoutIntervalForResource = 240
     let session = URLSession(configuration: config)
